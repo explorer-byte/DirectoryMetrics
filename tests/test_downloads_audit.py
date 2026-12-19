@@ -7,7 +7,14 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from downloads_audit import build_report, find_duplicates, human_size, scan
+from downloads_audit import (
+    build_report,
+    find_duplicates,
+    human_size,
+    largest_subdirectories,
+    scan,
+    space_by_file_type,
+)
 
 
 class DownloadsAuditTest(unittest.TestCase):
@@ -54,6 +61,40 @@ class DownloadsAuditTest(unittest.TestCase):
             [Path(f.path).name for f in report["oldest"]], ["ancient.txt"]
         )
         self.assertEqual(report["largest"][0].size_bytes, 2048)
+
+    def test_space_by_file_type_groups_case_insensitively(self):
+        self.write("photo.JPG", b"x" * 300)
+        self.write("other.jpg", b"x" * 100)
+        self.write("notes.txt", b"x" * 100)
+        self.write("README", b"x" * 100)
+        by_type = space_by_file_type(scan(self.root))
+        self.assertEqual(
+            [(e["extension"], e["file_count"], e["total_bytes"])
+             for e in by_type],
+            [(".jpg", 2, 400), ("(no extension)", 1, 100), (".txt", 1, 100)],
+        )
+        self.assertEqual(by_type[0]["share_percent"], 66.7)
+
+    def test_largest_subdirectories_roll_up_and_exclude_root(self):
+        self.write("top.bin", b"x" * 50)
+        self.write("media/movie.bin", b"x" * 400)
+        self.write("media/clips/short.bin", b"x" * 100)
+        self.write("docs/notes.txt", b"x" * 100)
+        subdirs = largest_subdirectories(scan(self.root), self.root)
+        self.assertEqual(
+            [(e["path"], e["file_count"], e["total_bytes"]) for e in subdirs],
+            [("media", 2, 500), ("docs", 1, 100), ("media/clips", 1, 100)],
+        )
+        self.assertEqual(subdirs[0]["share_percent"], 76.9)
+
+    def test_report_includes_new_metrics(self):
+        self.write("media/movie.bin", b"x" * 400)
+        self.write("notes.txt", b"x" * 100)
+        report = build_report(scan(self.root), self.root)
+        self.assertEqual(report["space_by_file_type"][0]["extension"], ".bin")
+        self.assertEqual(
+            report["largest_subdirectories"][0]["path"], "media"
+        )
 
     def test_human_size(self):
         self.assertEqual(human_size(512), "512 B")

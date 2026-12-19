@@ -85,6 +85,70 @@ def find_duplicates(files: list[FileInfo]) -> list[list[FileInfo]]:
     return sorted(groups, key=lambda g: -g[0].size_bytes * (len(g) - 1))
 
 
+def space_by_file_type(files: list[FileInfo], *, top: int = 10) -> list[dict]:
+    """Total space and file count grouped by extension, largest first.
+
+    Extensions are lower-cased, so ``.JPG`` and ``.jpg`` count together.
+    Files with no extension are grouped under ``(no extension)``. Only the
+    final suffix counts, so ``archive.tar.gz`` is a ``.gz`` file.
+    """
+    total = sum(f.size_bytes for f in files)
+    grouped: dict[str, dict] = {}
+    for f in files:
+        extension = Path(f.path).suffix.lower() or "(no extension)"
+        entry = grouped.setdefault(
+            extension,
+            {"extension": extension, "file_count": 0, "total_bytes": 0},
+        )
+        entry["file_count"] += 1
+        entry["total_bytes"] += f.size_bytes
+    ranked = sorted(
+        grouped.values(),
+        key=lambda e: (-e["total_bytes"], e["extension"]),
+    )[:top]
+    for entry in ranked:
+        entry["share_percent"] = (
+            round(100 * entry["total_bytes"] / total, 1) if total else 0.0
+        )
+    return ranked
+
+
+def largest_subdirectories(
+    files: list[FileInfo], root: Path, *, top: int = 10
+) -> list[dict]:
+    """Largest subdirectories under root, largest first.
+
+    Sizes roll up: a directory's total includes everything nested inside
+    it, so a parent always counts at least as much as its children. The
+    root itself is excluded — its total is the report total. Paths are
+    relative to root.
+    """
+    total = sum(f.size_bytes for f in files)
+    grouped: dict[str, dict] = {}
+    for f in files:
+        try:
+            relative = Path(f.path).relative_to(root)
+        except ValueError:
+            continue
+        # Every ancestor directory of the file, nearest root first.
+        for depth in range(1, len(relative.parts)):
+            directory = str(Path(*relative.parts[:depth]))
+            entry = grouped.setdefault(
+                directory,
+                {"path": directory, "file_count": 0, "total_bytes": 0},
+            )
+            entry["file_count"] += 1
+            entry["total_bytes"] += f.size_bytes
+    ranked = sorted(
+        grouped.values(), key=lambda e: (-e["total_bytes"], e["path"])
+    )[:top]
+    for entry in ranked:
+        entry["share_percent"] = (
+            round(100 * entry["total_bytes"] / total, 1) if total else 0.0
+        )
+    return ranked
+
+
 def human_size(num_bytes: int) -> str:
     size = float(num_bytes)
     for unit in ("B", "KB", "MB", "GB", "TB"):
@@ -95,7 +159,11 @@ def human_size(num_bytes: int) -> str:
 
 
 def build_report(
-    files: list[FileInfo], *, top: int = 10, older_than_days: float = 90
+    files: list[FileInfo],
+    root: Path | None = None,
+    *,
+    top: int = 10,
+    older_than_days: float = 90,
 ) -> dict:
     duplicates = find_duplicates(files)
     reclaimable = sum(g[0].size_bytes * (len(g) - 1) for g in duplicates)
@@ -103,6 +171,12 @@ def build_report(
         "file_count": len(files),
         "total_bytes": sum(f.size_bytes for f in files),
         "largest": sorted(files, key=lambda f: -f.size_bytes)[:top],
+        "space_by_file_type": space_by_file_type(files, top=top),
+        "largest_subdirectories": (
+            largest_subdirectories(files, root, top=top)
+            if root is not None
+            else []
+        ),
         "oldest": sorted(
             (f for f in files if f.age_days >= older_than_days),
             key=lambda f: f.modified_epoch,
@@ -122,6 +196,26 @@ def print_report(report: dict, root: Path) -> None:
     print("Largest files:")
     for f in report["largest"]:
         print(f"  {human_size(f.size_bytes):>10}  {f.path}")
+
+    if report["space_by_file_type"]:
+        print("\nSpace by file type:")
+        for entry in report["space_by_file_type"]:
+            print(
+                f"  {human_size(entry['total_bytes']):>10}  "
+                f"{entry['share_percent']:5.1f}%  "
+                f"{entry['extension']} ({entry['file_count']} "
+                f"file{'s' if entry['file_count'] != 1 else ''})"
+            )
+
+    if report["largest_subdirectories"]:
+        print("\nLargest subdirectories:")
+        for entry in report["largest_subdirectories"]:
+            print(
+                f"  {human_size(entry['total_bytes']):>10}  "
+                f"{entry['share_percent']:5.1f}%  "
+                f"{entry['path']}/ ({entry['file_count']} "
+                f"file{'s' if entry['file_count'] != 1 else ''})"
+            )
 
     if report["oldest"]:
         print("\nOldest files (untouched a while):")
@@ -145,7 +239,10 @@ def print_report(report: dict, root: Path) -> None:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
-        description="Report large, old, and duplicate files. Never deletes."
+        description=(
+            "Report large, old, and duplicate files, space by file type, "
+            "and largest subdirectories. Never deletes."
+        )
     )
     parser.add_argument(
         "folder",
@@ -167,7 +264,7 @@ def main(argv: list[str] | None = None) -> int:
         return 2
 
     report = build_report(
-        scan(root), top=args.top, older_than_days=args.older_than_days
+        scan(root), root, top=args.top, older_than_days=args.older_than_days
     )
     if args.json:
         serialisable = {

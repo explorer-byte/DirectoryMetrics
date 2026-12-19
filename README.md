@@ -8,6 +8,10 @@ The first tool, `downloads_audit.py`, audits a folder (your `~/Downloads`
 by default) and reports:
 
 - the largest files
+- space by file type, so you can see whether it is videos, disk images,
+  PDFs or something else taking the room
+- the largest subdirectories, with nested folders rolled up into their
+  parents
 - the oldest files you have not touched in a while
 - exact duplicates, and how much space removing the extra copies would reclaim
 
@@ -43,8 +47,6 @@ when their contents are byte-for-byte identical.
 The audit above is a starting point. Other read-only views that would fit
 under DirectoryMetrics:
 
-- space by file type or extension
-- largest subdirectories
 - file age distribution over time
 - growth snapshots, comparing a directory now with an earlier scan
 - empty folders and unusually deep nesting
