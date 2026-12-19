@@ -9,9 +9,12 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from downloads_audit import (
     build_report,
+    build_tree,
     find_duplicates,
     human_size,
     largest_subdirectories,
+    render_tree,
+    render_tree_html,
     scan,
     space_by_file_type,
 )
@@ -95,6 +98,53 @@ class DownloadsAuditTest(unittest.TestCase):
         self.assertEqual(
             report["largest_subdirectories"][0]["path"], "media"
         )
+
+    def test_build_tree_rolls_up_to_leaf_folders(self):
+        self.write("top.bin", b"x" * 50)
+        self.write("media/movie.bin", b"x" * 400)
+        self.write("media/clips/short.bin", b"x" * 100)
+        self.write("docs/notes.txt", b"x" * 100)
+        tree = build_tree(scan(self.root), self.root)
+        self.assertEqual(tree["total_bytes"], 650)
+        self.assertEqual(tree["file_count"], 4)
+        self.assertEqual(
+            [c["name"] for c in tree["children"]], ["media", "docs"]
+        )
+        media = tree["children"][0]
+        self.assertEqual(media["total_bytes"], 500)
+        self.assertEqual(media["path"], "media")
+        clips = media["children"][0]
+        self.assertEqual(clips["path"], "media/clips")
+        self.assertEqual(clips["children"], [])  # leaf folder
+        self.assertEqual(clips["files"][0]["name"], "short.bin")
+        self.assertEqual(tree["files"][0]["name"], "top.bin")
+
+    def test_render_tree_shows_full_drill_down(self):
+        self.write("media/clips/short.bin", b"x" * 100)
+        self.write("docs/notes.txt", b"x" * 100)
+        text = render_tree(build_tree(scan(self.root), self.root))
+        self.assertIn("media/", text)
+        self.assertIn("clips/", text)
+        self.assertIn("short.bin", text)
+        self.assertIn("└──", text)
+        shallow = render_tree(
+            build_tree(scan(self.root), self.root), max_depth=1
+        )
+        self.assertIn("…", shallow)
+        self.assertNotIn("short.bin", shallow)
+
+    def test_render_tree_html_is_standalone_and_escaped(self):
+        self.write("media/</script><b>movie</b>.bin", b"x" * 100)
+        page = render_tree_html(
+            build_tree(scan(self.root), self.root), self.root
+        )
+        self.assertIn("<!DOCTYPE html>", page)
+        self.assertIn("Expand all", page)
+        self.assertIn("media", page)
+        # File names reach the page as JSON data rendered with
+        # textContent, and cannot break out of the script block.
+        self.assertNotIn("</script><b>", page)
+        self.assertIn("textContent", page)
 
     def test_human_size(self):
         self.assertEqual(human_size(512), "512 B")

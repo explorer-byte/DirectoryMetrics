@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import html
 import json
 import os
 import sys
@@ -149,6 +150,214 @@ def largest_subdirectories(
     return ranked
 
 
+def build_tree(files: list[FileInfo], root: Path) -> dict:
+    """Build the full directory tree under root, down to leaf folders.
+
+    Every folder node carries its rolled-up ``total_bytes`` and
+    ``file_count`` (including everything nested inside it), its child
+    folders sorted largest first, and the files directly inside it,
+    also largest first. Paths are relative to root; the root's own
+    path is ``"."``.
+    """
+
+    def new_node(name: str, path: str) -> dict:
+        return {
+            "name": name,
+            "path": path,
+            "total_bytes": 0,
+            "file_count": 0,
+            "children": {},
+            "files": [],
+        }
+
+    tree = new_node(root.resolve().name or str(root), ".")
+    for f in files:
+        try:
+            relative = Path(f.path).relative_to(root)
+        except ValueError:
+            continue
+        node = tree
+        node["total_bytes"] += f.size_bytes
+        node["file_count"] += 1
+        for depth, part in enumerate(relative.parts[:-1], start=1):
+            path = str(Path(*relative.parts[:depth]))
+            node = node["children"].setdefault(part, new_node(part, path))
+            node["total_bytes"] += f.size_bytes
+            node["file_count"] += 1
+        node["files"].append(
+            {
+                "name": relative.name,
+                "path": str(relative),
+                "size_bytes": f.size_bytes,
+            }
+        )
+
+    def finalise(node: dict) -> dict:
+        children = sorted(
+            node["children"].values(),
+            key=lambda c: (-c["total_bytes"], c["name"]),
+        )
+        return {
+            "name": node["name"],
+            "path": node["path"],
+            "total_bytes": node["total_bytes"],
+            "file_count": node["file_count"],
+            "children": [finalise(child) for child in children],
+            "files": sorted(
+                node["files"], key=lambda f: (-f["size_bytes"], f["name"])
+            ),
+        }
+
+    return finalise(tree)
+
+
+def render_tree(tree: dict, *, max_depth: int | None = None) -> str:
+    """Render a build_tree() tree as an indented text tree.
+
+    Folders show their rolled-up size, share of the root total, and file
+    count; files are leaves showing just their size. ``max_depth`` limits
+    how many folder levels below the root are shown (``None`` = all the
+    way down to the leaf folders).
+    """
+    root_total = tree["total_bytes"]
+
+    def share(num_bytes: int) -> str:
+        percent = 100 * num_bytes / root_total if root_total else 0.0
+        return f"{percent:.1f}%"
+
+    def folder_label(node: dict) -> str:
+        count = node["file_count"]
+        return (
+            f"{node['name']}/  {human_size(node['total_bytes'])}  "
+            f"{share(node['total_bytes'])}  "
+            f"({count} file{'s' if count != 1 else ''})"
+        )
+
+    lines = [folder_label(tree)]
+
+    def walk(node: dict, prefix: str, depth: int) -> None:
+        entries = [("folder", child) for child in node["children"]]
+        entries += [("file", f) for f in node["files"]]
+        for index, (kind, entry) in enumerate(entries):
+            last = index == len(entries) - 1
+            branch = "└── " if last else "├── "
+            if kind == "file":
+                lines.append(
+                    f"{prefix}{branch}{entry['name']}  "
+                    f"{human_size(entry['size_bytes'])}  "
+                    f"{share(entry['size_bytes'])}"
+                )
+                continue
+            lines.append(f"{prefix}{branch}{folder_label(entry)}")
+            child_prefix = prefix + ("    " if last else "│   ")
+            if max_depth is not None and depth >= max_depth:
+                if entry["children"] or entry["files"]:
+                    lines.append(f"{child_prefix}└── …")
+            else:
+                walk(entry, child_prefix, depth + 1)
+
+    if max_depth is None or max_depth > 0:
+        walk(tree, "", 1)
+    elif tree["children"] or tree["files"]:
+        lines.append("└── …")
+    return "\n".join(lines)
+
+
+def render_tree_html(tree: dict, root: Path) -> str:
+    """Render a build_tree() tree as a standalone interactive HTML page.
+
+    Folders expand and collapse on click, all the way down to leaf
+    folders and their files, with a bar showing each folder's share of
+    the root total. No external assets; safe to open from disk.
+    """
+    data = json.dumps(tree).replace("</", "<\\/")
+    title = html.escape(f"DirectoryMetrics — {root}")
+    return f"""<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>{title}</title>
+<style>
+  body {{ font-family: system-ui, sans-serif; margin: 2rem auto;
+         max-width: 56rem; padding: 0 1rem; line-height: 1.45; }}
+  .controls {{ margin: 1rem 0; display: flex; gap: .5rem; }}
+  button {{ font: inherit; padding: .35rem .8rem; cursor: pointer; }}
+  details {{ margin-left: 1.1rem; }}
+  details.root {{ margin-left: 0; }}
+  summary {{ cursor: pointer; padding: .18rem 0; list-style-position: outside; }}
+  .bar {{ display: inline-block; height: .55em; min-width: 1px;
+          background: #4a7dd4; border-radius: 2px; vertical-align: middle;
+          margin: 0 .5rem; }}
+  .meta {{ opacity: .72; font-size: .92em; }}
+  .file {{ margin-left: 2.2rem; padding: .12rem 0; }}
+</style>
+</head>
+<body>
+<h1>{title}</h1>
+<p>Click a folder to drill down. Bars show each folder's share of the
+total. Read-only report — nothing was moved or deleted.</p>
+<div class="controls">
+  <button id="expand" type="button">Expand all</button>
+  <button id="collapse" type="button">Collapse all</button>
+</div>
+<div id="tree"></div>
+<script>
+const tree = {data};
+const rootTotal = tree.total_bytes || 0;
+function human(bytes) {{
+  const units = ["B", "KB", "MB", "GB", "TB"];
+  let size = bytes, i = 0;
+  while (size >= 1024 && i < units.length - 1) {{ size /= 1024; i++; }}
+  return (i === 0 ? size : size.toFixed(1)) + " " + units[i];
+}}
+function meta(bytes, count) {{
+  const share = rootTotal ? (100 * bytes / rootTotal).toFixed(1) : "0.0";
+  const files = count === undefined ? "" :
+    " · " + count + (count === 1 ? " file" : " files");
+  return human(bytes) + " · " + share + "%" + files;
+}}
+function render(node, isRoot) {{
+  const details = document.createElement("details");
+  if (isRoot) {{ details.className = "root"; details.open = true; }}
+  const summary = document.createElement("summary");
+  const label = document.createElement("strong");
+  label.textContent = node.name + "/";
+  summary.appendChild(label);
+  const bar = document.createElement("span");
+  bar.className = "bar";
+  bar.style.width = (rootTotal ? 12 * node.total_bytes / rootTotal : 0) + "rem";
+  summary.appendChild(bar);
+  const info = document.createElement("span");
+  info.className = "meta";
+  info.textContent = meta(node.total_bytes, node.file_count);
+  summary.appendChild(info);
+  details.appendChild(summary);
+  for (const child of node.children) details.appendChild(render(child, false));
+  for (const file of node.files) {{
+    const row = document.createElement("div");
+    row.className = "file";
+    row.textContent = file.name + "  ";
+    const info = document.createElement("span");
+    info.className = "meta";
+    info.textContent = meta(file.size_bytes);
+    row.appendChild(info);
+    details.appendChild(row);
+  }}
+  return details;
+}}
+document.getElementById("tree").appendChild(render(tree, true));
+document.getElementById("expand").onclick = () =>
+  document.querySelectorAll("details").forEach(d => d.open = true);
+document.getElementById("collapse").onclick = () =>
+  document.querySelectorAll("details:not(.root)").forEach(d => d.open = false);
+</script>
+</body>
+</html>
+"""
+
+
 def human_size(num_bytes: int) -> str:
     size = float(num_bytes)
     for unit in ("B", "KB", "MB", "GB", "TB"):
@@ -177,6 +386,7 @@ def build_report(
             if root is not None
             else []
         ),
+        "tree": build_tree(files, root) if root is not None else None,
         "oldest": sorted(
             (f for f in files if f.age_days >= older_than_days),
             key=lambda f: f.modified_epoch,
@@ -256,7 +466,22 @@ def main(argv: list[str] | None = None) -> int:
         help="Age threshold for the oldest-files section",
     )
     parser.add_argument("--json", action="store_true", help="Emit JSON")
+    parser.add_argument(
+        "--tree", action="store_true",
+        help="Print the full directory tree, down to leaf folders",
+    )
+    parser.add_argument(
+        "--tree-depth", type=int, default=None, metavar="N",
+        help="With --tree, show at most N folder levels below the root",
+    )
+    parser.add_argument(
+        "--html", metavar="PATH",
+        help="Write an interactive HTML tree you can drill down in a browser",
+    )
     args = parser.parse_args(argv)
+
+    if args.tree_depth is not None and args.tree_depth < 0:
+        parser.error("--tree-depth must be 0 or more")
 
     root = Path(args.folder).expanduser()
     if not root.is_dir():
@@ -266,7 +491,14 @@ def main(argv: list[str] | None = None) -> int:
     report = build_report(
         scan(root), root, top=args.top, older_than_days=args.older_than_days
     )
-    if args.json:
+    if args.html:
+        output = Path(args.html).expanduser()
+        output.write_text(render_tree_html(report["tree"], root))
+        print(f"Wrote {output}")
+    if args.tree:
+        print(render_tree(report["tree"], max_depth=args.tree_depth))
+        print("\nRead-only: nothing was moved or deleted.")
+    elif args.json:
         serialisable = {
             **report,
             "largest": [asdict(f) for f in report["largest"]],
@@ -277,7 +509,7 @@ def main(argv: list[str] | None = None) -> int:
             ],
         }
         print(json.dumps(serialisable, indent=2))
-    else:
+    elif not args.html:
         print_report(report, root)
     return 0
 

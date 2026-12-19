@@ -12,6 +12,9 @@ by default) and reports:
   PDFs or something else taking the room
 - the largest subdirectories, with nested folders rolled up into their
   parents
+- a full drill-down tree of every folder, recursively down to the leaf
+  folders and their files — in the terminal, or as an interactive HTML
+  page you can expand and collapse in a browser
 - the oldest files you have not touched in a while
 - exact duplicates, and how much space removing the extra copies would reclaim
 
@@ -28,7 +31,15 @@ python3 downloads_audit.py                 # audits ~/Downloads
 python3 downloads_audit.py ~/Documents     # or any folder
 python3 downloads_audit.py --top 20 --older-than-days 180
 python3 downloads_audit.py --json          # machine-readable output
+python3 downloads_audit.py --tree          # full folder tree, to the leaves
+python3 downloads_audit.py --tree --tree-depth 2   # limit the depth
+python3 downloads_audit.py --html tree.html        # interactive HTML tree
 ```
+
+The HTML tree is a single self-contained file with no external assets:
+open it in any browser, click folders to drill down, and use the
+Expand all / Collapse all buttons to see the whole structure at once.
+Bars show each folder's share of the total.
 
 ## Test it
 
