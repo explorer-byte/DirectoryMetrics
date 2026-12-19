@@ -141,6 +141,12 @@ class DownloadsAuditTest(unittest.TestCase):
         self.assertIn("<!DOCTYPE html>", page)
         self.assertIn("Expand all", page)
         self.assertIn("media", page)
+        # Graphical views: a drill-down treemap and a file-type donut.
+        self.assertIn("Treemap", page)
+        self.assertIn("squarify", page)
+        self.assertIn("breadcrumb", page)
+        self.assertIn("File types", page)
+        self.assertIn("drawDonut", page)
         # File names reach the page as JSON data rendered with
         # textContent, and cannot break out of the script block.
         self.assertNotIn("</script><b>", page)

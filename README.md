@@ -36,10 +36,19 @@ python3 downloads_audit.py --tree --tree-depth 2   # limit the depth
 python3 downloads_audit.py --html tree.html        # interactive HTML tree
 ```
 
-The HTML tree is a single self-contained file with no external assets:
-open it in any browser, click folders to drill down, and use the
-Expand all / Collapse all buttons to see the whole structure at once.
-Bars show each folder's share of the total.
+The HTML page is a single self-contained file with no external assets,
+with three views of the same data:
+
+- **Treemap** (the default): nested rectangles whose area is
+  proportional to size. This is the graphical view that suits a folder
+  hierarchy — a pie chart can only show one level, while a treemap
+  shows every folder and file at once, nested inside its parent.
+  Click a folder to zoom into it and drill down; the breadcrumb trail
+  takes you back up.
+- **Tree**: the expandable folder tree, with bars showing each
+  folder's share of the total and Expand all / Collapse all buttons.
+- **File types**: a donut chart of space by extension, where a
+  pie-style view does work because the categories are flat.
 
 ## Test it
 
