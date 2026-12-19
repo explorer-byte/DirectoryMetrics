@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
-"""Audit a folder for large, old, and duplicate files. Read-only by design.
+"""DirectoryMetrics: audit a folder for large, old, and duplicate files.
+
+Read-only by design.
 
 Nothing is moved or deleted. The tool only reports, so it is safe to point
 at ~/Downloads (or anywhere else) on your Mac.
