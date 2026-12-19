@@ -34,6 +34,7 @@ python3 downloads_audit.py --json          # machine-readable output
 python3 downloads_audit.py --tree          # full folder tree, to the leaves
 python3 downloads_audit.py --tree --tree-depth 2   # limit the depth
 python3 downloads_audit.py --html tree.html        # interactive HTML tree
+python3 downloads_audit.py ~/Downloads --open      # generate it and open it in your browser
 ```
 
 The HTML page is a single self-contained file with no external assets,

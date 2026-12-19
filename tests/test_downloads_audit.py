@@ -3,6 +3,7 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest import mock
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
@@ -13,6 +14,7 @@ from downloads_audit import (
     find_duplicates,
     human_size,
     largest_subdirectories,
+    main,
     render_tree,
     render_tree_html,
     scan,
@@ -156,6 +158,15 @@ class DownloadsAuditTest(unittest.TestCase):
         self.assertEqual(human_size(512), "512 B")
         self.assertEqual(human_size(2048), "2.0 KB")
         self.assertEqual(human_size(5 * 1024**3), "5.0 GB")
+
+
+    def test_open_flag_writes_and_opens_html_report(self):
+        self.write("a.txt", b"hello")
+        output = self.root / "report.html"
+        with mock.patch("downloads_audit.webbrowser.open") as open_browser:
+            self.assertEqual(main([str(self.root), "--html", str(output), "--open"]), 0)
+        self.assertIn("<!DOCTYPE html>", output.read_text())
+        open_browser.assert_called_once_with(output.resolve().as_uri())
 
 
 if __name__ == "__main__":

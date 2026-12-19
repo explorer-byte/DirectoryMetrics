@@ -15,7 +15,9 @@ import html
 import json
 import os
 import sys
+import tempfile
 import time
+import webbrowser
 from collections import defaultdict
 from dataclasses import asdict, dataclass
 from pathlib import Path
@@ -754,6 +756,11 @@ def main(argv: list[str] | None = None) -> int:
         "--html", metavar="PATH",
         help="Write an interactive HTML tree you can drill down in a browser",
     )
+    parser.add_argument(
+        "--open", action="store_true",
+        help="Open the interactive HTML report in your browser "
+             "(with --html PATH, opens that file; alone, uses a temp file)",
+    )
     args = parser.parse_args(argv)
 
     if args.tree_depth is not None and args.tree_depth < 0:
@@ -767,10 +774,19 @@ def main(argv: list[str] | None = None) -> int:
     report = build_report(
         scan(root), root, top=args.top, older_than_days=args.older_than_days
     )
-    if args.html:
-        output = Path(args.html).expanduser()
+    if args.html or args.open:
+        if args.html:
+            output = Path(args.html).expanduser()
+        else:
+            handle, name = tempfile.mkstemp(
+                prefix="directorymetrics-", suffix=".html"
+            )
+            os.close(handle)
+            output = Path(name)
         output.write_text(render_tree_html(report["tree"], root))
         print(f"Wrote {output}")
+        if args.open:
+            webbrowser.open(output.resolve().as_uri())
     if args.tree:
         print(render_tree(report["tree"], max_depth=args.tree_depth))
         print("\nRead-only: nothing was moved or deleted.")
@@ -785,7 +801,7 @@ def main(argv: list[str] | None = None) -> int:
             ],
         }
         print(json.dumps(serialisable, indent=2))
-    elif not args.html:
+    elif not args.html and not args.open:
         print_report(report, root)
     return 0
 
