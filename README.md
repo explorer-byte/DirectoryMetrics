@@ -1,5 +1,31 @@
 # DirectoryMetrics
 
+See where the space in a folder actually went. DirectoryMetrics is a
+read-only Python tool that audits a directory (your `~/Downloads` by
+default) and reports its largest files, oldest files, exact duplicates,
+space by file type and largest subdirectories, with a terminal tree view
+and an interactive HTML report. It never moves or deletes anything.
+
+**What it does**
+
+- Largest and oldest files, so the obvious space hogs are easy to spot
+- Space by file type and largest subdirectories, nested folders rolled up
+- Exact duplicate detection (SHA-256) with reclaimable-space totals
+- Recursive directory tree in the terminal (`--tree`)
+- Interactive HTML report (`--html`, or `--open` to view it in one step)
+  with a drill-down treemap, expandable tree and file-type donut chart
+- Machine-readable output with `--json`
+
+**Run it** (Python 3.10+, no dependencies)
+
+```sh
+python3 downloads_audit.py ~/Downloads --open
+```
+
+---
+
+# DirectoryMetrics
+
 Read-only tools for understanding what is in a directory — where the space
 went, what is old, and what is duplicated — so you can decide what to do
 about it. Nothing is ever moved or deleted.
